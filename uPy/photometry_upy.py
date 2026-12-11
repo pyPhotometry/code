@@ -9,6 +9,23 @@ from array import array
 
 micropython.alloc_emergency_exception_buf(100)  # Allocate space for error messages raised during interrupt processing.
 
+# Define LED and ADC used for each channel in pulsed acqusition modes.
+
+acquisition_mode_channel_maps = {
+    "2EX_1EM_pulsed": {
+        "LED": [1, 2],
+        "ADC": [1, 1],
+    },
+    "2EX_2EM_pulsed": {
+        "LED": [1, 2],
+        "ADC": [1, 2],
+    },
+    "2EX_3EM_pulsed": {
+        "LED": [1, 2, 3],
+        "ADC": [1, 2, 1],
+    },
+}
+
 # Photometry class.
 
 
@@ -33,7 +50,8 @@ class Photometry:
         self.mode = mode
         if mode == "2EX_2EM_continuous":
             self.oversampling_rate = self.config["oversampling_rate"]["continuous"]
-        else:
+        else:  # Pulsed acquisition mode.
+            self.channel_map = acquisition_mode_channel_maps[mode]
             self.oversampling_rate = self.config["oversampling_rate"]["pulsed"]
         if self.mode == "3EX_2EM_pulsed":  # Use Digital_2 as LED output.
             self.LED3 = pyb.Pin(self.config["pins"]["digital_2"], pyb.Pin.OUT, pyb.Pin.PULL_DOWN)
@@ -66,6 +84,44 @@ class Photometry:
                 )
             if self.running and (self.mode == "2EX_2EM_continuous"):
                 self.LED2.write(self.LED_2_value)
+
+    @micropython.native
+    def LED_on(self, led_n):
+        # Turn on specified LED
+        if led_n == 1:
+            self.LED1.write(self.LED_1_value)
+        elif led_n == 2:
+            self.LED2.write(self.LED_2_value)
+        elif led_n == 3:
+            self.LED3.value(1)
+
+    @micropython.native
+    def LED_off(self, led_n):
+        # Turn off specified LED
+        if led_n == 1:
+            self.LED1.write(0)
+        elif led_n == 2:
+            self.LED2.write(0)
+        elif led_n == 3:
+            self.LED3.value(0)
+
+    @micropython.native
+    def read_ADC_to_buffer(self, adc_n):
+        # Read specified ADC to oversampling buffer.
+        if adc_n == 1:
+            self.ADC1.read_timed(self.ovs_buffer, self.ovs_timer)
+        elif adc_n == 2:
+            self.ADC2.read_timed(self.ovs_buffer, self.ovs_timer)
+
+    @micropython.native
+    def get_digital_sig(self, channel_n):
+        # Read specified digital signal.
+        if channel_n == 0:  # If sync-out is enabled, digital 1 is used for sync pulses.
+            return self.sync_pulse_state if self.sync_out else self.DI1.value()
+        elif channel_n == 1:  # In 3EX_2EM_pulsed mode digital 2 is used as output.
+            return False if self.mode == "3EX_2EM_pulsed" else self.DI2.value()
+        else:  # Channels >= 2 don't have digital signals.
+            return False
 
     def start(self, sampling_rate, buffer_size, sync_out=False):
         # Start acquisition, stream data to computer, wait for ctrl+c over serial to stop.
@@ -127,11 +183,15 @@ class Photometry:
         self.ovs_timer.deinit()
         self.LED1.write(0)
         self.LED2.write(0)
+        if self.LED3 is not None:
+            self.LED3.value(0)
         self.running = False
         self.usb_serial.setinterrupt(3)  # Enable serial interrupt.
         gc.enable()
 
+    @micropython.native
     def sync_pulse_update(self):
+        # Update state of sync_out pin.
         if self.sync_counter == self.sync_next_IPI:
             self.sync_pin.value(1)
             self.sync_pulse_state = True
@@ -164,55 +224,30 @@ class Photometry:
 
     @micropython.native
     def pulsed_ISR(self, t):
-        # Interrupt service routine for pulsed acquisition modes.
-
-        # Read baseline, turn on LED.
-        if self.channel == 0:  # Photoreciever=1, LED=1.
-            self.ADC1.read_timed(self.ovs_buffer, self.ovs_timer)
-            self.LED1.write(self.LED_1_value)
-        elif self.channel == 1:
-            if self.mode == "2EX_1EM_pulsed":  # Photoreciever=1, LED=2.
-                self.ADC1.read_timed(self.ovs_buffer, self.ovs_timer)
-                self.LED2.write(self.LED_2_value)
-            else:  # Photoreciever=2, LED=2.
-                self.ADC2.read_timed(self.ovs_buffer, self.ovs_timer)
-                self.LED2.write(self.LED_2_value)
-        elif self.channel == 2:  # Photoreciever=1, LED=3.
-            self.ADC1.read_timed(self.ovs_buffer, self.ovs_timer)
-            self.LED3.value(1)
+        # Interrupt service routine for pulsed acquisition modes, acquires signal for single channel per call.
+        # Read baseline sample.
+        self.read_ADC_to_buffer(self.channel_map["ADC"][self.channel])
         self.baseline = sum(self.ovs_buffer) >> 3
-
-        pyb.udelay(300)  # Wait before reading ADC (us).
-
-        # Read sample, turn off LED.
-        if self.channel == 0:  # Photoreciever=1, LED=1.
-            if self.sync_out:
-                self.sync_pulse_update()
-            self.ADC1.read_timed(self.ovs_buffer, self.ovs_timer)
-            self.dig_sample = self.sync_pulse_state if self.sync_out else self.DI1.value()
-            self.LED1.write(0)
-        elif self.channel == 1:
-            if self.mode == "2EX_1EM_pulsed":  # Photoreciever=1, LED=2.
-                self.ADC1.read_timed(self.ovs_buffer, self.ovs_timer)
-            else:  # Photoreciever=2, LED=2.
-                self.ADC2.read_timed(self.ovs_buffer, self.ovs_timer)
-            self.dig_sample = False if self.mode == "3EX_2EM_pulsed" else self.DI2.value()
-            self.LED2.write(0)
-        elif self.channel == 2:  # Photoreciever=1, LED=3.
-            self.ADC1.read_timed(self.ovs_buffer, self.ovs_timer)
-            self.LED3.value(0)
-            self.dig_sample = False
+        # Turn on LED
+        self.LED_on(self.channel_map["LED"][self.channel])
+        # Wait before reading ADC.
+        pyb.udelay(300)
+        # If sync-out is active set sync pin state.
+        if self.sync_out and self.channel == 0:
+            self.sync_pulse_update()
+        # Read LED-on sample.
+        self.read_ADC_to_buffer(self.channel_map["ADC"][self.channel])
         self.sample = sum(self.ovs_buffer) >> 3
-
+        # Get digital signal.
+        self.dig_sample = self.get_digital_sig(self.channel)
+        # Turn off LED.
+        self.LED_off(self.channel_map["LED"][self.channel])
         # Store LED-on signal in buffer.
         self.sample_buffers[self.write_buf][self.write_ind] = (self.sample << 1) | self.dig_sample
-
         # Store baseline in buffer.
         self.sample_buffers[self.write_buf][self.write_ind + 1] = self.baseline << 1
-
         # Update channel to read next call.
         self.channel = (self.channel + 1) % self.n_analog_signals
-
         # Update write index and switch buffers if buffer full.
         self.write_ind = (self.write_ind + 2) % self.buffer_size
         if self.write_ind == 0:  # Buffer full, switch buffers.
