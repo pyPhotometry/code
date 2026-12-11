@@ -26,7 +26,7 @@ class Acquisition_board(Pyboard):
             raise ValueError("Invalid link mode. Expected 'single', 'leader', or 'follower'.")
         self.config = device_config
         self.link_mode = link_mode
-        self.mode = None
+        self.acquisition_mode = None
         self.data_file = None
         self.running = False
         self.LED_current = [0, 0]
@@ -57,7 +57,7 @@ class Acquisition_board(Pyboard):
         ], "Invalid mode, value values: '2EX_2EM_continuous', '2EX_1EM_pulsed', '2EX_2EM_pulsed', or '3EX_2EM_pulsed'."
         if self.link_mode != "single" and mode not in ["2EX_1EM_pulsed", "2EX_2EM_pulsed"]:
             raise ValueError("Linked acquisition is only supported for 2EX_1EM_pulsed and 2EX_2EM_pulsed modes.")
-        self.mode = mode
+        self.acquisition_mode = mode
         self.n_analog_signals = 3 if mode == "3EX_2EM_pulsed" else 2
         self.n_digital_signals = 1 if mode == "3EX_2EM_pulsed" else 2
         self.pulsed_mode = mode.split("_")[-1] == "pulsed"
@@ -81,9 +81,9 @@ class Acquisition_board(Pyboard):
             self.LED_current[1] = LED_2_current
         if self.running:
             if LED_1_current is not None:
-                self.serial.write(b"\xFD" + LED_1_current.to_bytes(2, "little"))
+                self.serial.write(b"\xfd" + LED_1_current.to_bytes(2, "little"))
             if LED_2_current is not None:
-                self.serial.write(b"\xFE" + LED_2_current.to_bytes(2, "little"))
+                self.serial.write(b"\xfe" + LED_2_current.to_bytes(2, "little"))
         else:
             self.exec("p.set_LED_current({},{})".format(LED_1_current, LED_2_current))
 
@@ -155,7 +155,7 @@ class Acquisition_board(Pyboard):
     def stop(self):
         if self.data_file:
             self.stop_recording()
-        self.serial.write(b"\xFF")  # Stop signal
+        self.serial.write(b"\xff")  # Stop signal
         sleep(0.1)
         self.serial.reset_input_buffer()
         self.running = False
@@ -191,7 +191,7 @@ class Acquisition_board(Pyboard):
             data = np.hstack(data_chunks)
             analog = data >> 1  # Analog signal is most significant 15 bits.
             digital = (data % 2) == 1  # Digital signal is least significant bit.
-            if self.mode == "2EX_2EM_continuous":
+            if self.acquisition_mode == "2EX_2EM_continuous":
                 signals = [analog[a :: self.n_analog_signals] for a in range(self.n_analog_signals)]  # [signal1, ...]
                 DIs = [digital[d :: self.n_analog_signals] for d in range(self.n_digital_signals)]  # [DI1, ..., DIn]
                 clipping_high = [np.any(signal > self.clipping_threshold) for signal in signals]

@@ -52,7 +52,7 @@ class Photometry:
         assert mode in ["2EX_2EM_continuous", "2EX_1EM_pulsed", "2EX_2EM_pulsed", "3EX_2EM_pulsed"], "Invalid mode."
         if self.link_mode != "single" and mode not in ["2EX_1EM_pulsed", "2EX_2EM_pulsed"]:
             raise ValueError("Linked acquisition is only supported for 2EX_1EM_pulsed and 2EX_2EM_pulsed modes.")
-        self.mode = mode
+        self.acquisition_mode = mode
         if mode == "2EX_2EM_continuous":
             self.oversampling_rate = self.config["oversampling_rate"]["continuous"]
             self.DI2 = pyb.Pin(self.config["pins"]["digital_2"], pyb.Pin.IN, pyb.Pin.PULL_DOWN)
@@ -61,7 +61,7 @@ class Photometry:
         else:  # Pulsed acquisition mode.
             self.channel_map = acquisition_mode_channel_maps[mode]
             self.oversampling_rate = self.config["oversampling_rate"]["pulsed"]
-            if self.mode == "3EX_2EM_pulsed":  # Use Digital_2 as LED output.
+            if self.acquisition_mode == "3EX_2EM_pulsed":  # Use Digital_2 as LED output.
                 self.LED3 = pyb.Pin(self.config["pins"]["digital_2"], pyb.Pin.OUT, pyb.Pin.PULL_DOWN)
                 self.DI2 = None
                 self.link_out = None
@@ -104,7 +104,7 @@ class Photometry:
                 self.LED_1_value = int(
                     self.config["LED_calibration"]["slope"] * LED_1_current + self.config["LED_calibration"]["offset"]
                 )
-            if self.running and (self.mode == "2EX_2EM_continuous"):
+            if self.running and (self.acquisition_mode == "2EX_2EM_continuous"):
                 self.LED1.write(self.LED_1_value)
         if LED_2_current is not None:
             if LED_2_current == 0:
@@ -113,7 +113,7 @@ class Photometry:
                 self.LED_2_value = int(
                     self.config["LED_calibration"]["slope"] * LED_2_current + self.config["LED_calibration"]["offset"]
                 )
-            if self.running and (self.mode == "2EX_2EM_continuous"):
+            if self.running and (self.acquisition_mode == "2EX_2EM_continuous"):
                 self.LED2.write(self.LED_2_value)
 
     @micropython.native
@@ -150,7 +150,9 @@ class Photometry:
         if channel_n == 0:  # If sync-out is enabled, digital 1 is used for sync pulses.
             return self.sync_pulse_state if self.sync_out else self.DI1.value()
         elif channel_n == 1:  # Digital 2 is reserved in 3EX and linked modes.
-            return False if self.mode == "3EX_2EM_pulsed" or self.link_mode != "single" else self.DI2.value()
+            return (
+                False if self.acquisition_mode == "3EX_2EM_pulsed" or self.link_mode != "single" else self.DI2.value()
+            )
         else:  # Channels >= 2 don't have digital signals.
             return False
 
@@ -188,7 +190,7 @@ class Photometry:
         gc.collect()
         gc.disable()
         # Configure sampling timers and callbacks.
-        if self.mode == "2EX_2EM_continuous":
+        if self.acquisition_mode == "2EX_2EM_continuous":
             self.sampling_timer.init(freq=sampling_rate)
             self.sampling_timer.callback(self.continuous_ISR)
             self.LED1.write(self.LED_1_value)
@@ -204,11 +206,11 @@ class Photometry:
                 self._send_buffer()
             if self.usb_serial.any():
                 self.recieved_byte = self.usb_serial.read(1)
-                if self.recieved_byte == b"\xFF":  # Stop signal.
+                if self.recieved_byte == b"\xff":  # Stop signal.
                     break
-                elif self.recieved_byte == b"\xFD":  # Set LED 1 power.
+                elif self.recieved_byte == b"\xfd":  # Set LED 1 power.
                     self.set_LED_current(LED_1_current=int.from_bytes(self.usb_serial.read(2), "little"))
-                elif self.recieved_byte == b"\xFE":  # Set LED 2 power.
+                elif self.recieved_byte == b"\xfe":  # Set LED 2 power.
                     self.set_LED_current(LED_2_current=int.from_bytes(self.usb_serial.read(2), "little"))
         self.stop()
 

@@ -98,7 +98,7 @@ class Acquisition_tab(QtWidgets.QWidget):
         self.mode_select = QtWidgets.QComboBox()
         self.mode_select.addItems(GUI_config.available_acquisition_modes)
         set_cbox_item(self.mode_select, GUI_config.default_acquisition_mode)
-        self.mode_select.currentTextChanged[str].connect(self.select_mode)
+        self.mode_select.currentTextChanged[str].connect(self.select_acquisition_mode)
         self.rate_label = QtWidgets.QLabel("Sampling rate (Hz):")
         self.rate_spinbox = QtWidgets.QSpinBox()
         self.rate_spinbox.setFixedWidth(50)
@@ -193,7 +193,7 @@ class Acquisition_tab(QtWidgets.QWidget):
 
         # Initial state
 
-        self.select_mode(self.mode_select.currentText())
+        self.select_acquisition_mode(self.mode_select.currentText())
         self.toggle_sync_out()
         self.add_remove_setups(1)
         self.update_status()
@@ -303,7 +303,7 @@ class Acquisition_tab(QtWidgets.QWidget):
         for box in self.setupboxes:
             box.disconnect()
 
-    def select_mode(self, mode):
+    def select_acquisition_mode(self, mode):
         if mode not in ["2EX_1EM_pulsed", "2EX_2EM_pulsed"]:
             linked_boxes = [box for box in self.setupboxes if box.board and box.board.link_mode != "single"]
             if linked_boxes:
@@ -320,9 +320,9 @@ class Acquisition_tab(QtWidgets.QWidget):
         max_sampling_rate = self.setups_tab.get_max_sampling_rate(mode)
         self.rate_spinbox.setRange(0, max_sampling_rate)
         self.rate_spinbox.setValue(max_sampling_rate)
-        self.mode = mode
+        self.acquisition_mode = mode
         for box in self.setupboxes:
-            box.select_mode(mode)
+            box.select_acquisition_mode(mode)
 
     def set_full_Yscale(self):
         for box in self.setupboxes:
@@ -566,7 +566,10 @@ class Setupbox(QtWidgets.QFrame):
                 return
 
             # Check acqusition mode is compatible with board link mode.
-            if setup.link_mode != "single" and self.acquisition_tab.mode not in ["2EX_1EM_pulsed", "2EX_2EM_pulsed"]:
+            if setup.link_mode != "single" and self.acquisition_tab.acquisition_mode not in [
+                "2EX_1EM_pulsed",
+                "2EX_2EM_pulsed",
+            ]:
                 QMessageBox.warning(
                     self,
                     "Unsupported acquisition mode",
@@ -584,7 +587,7 @@ class Setupbox(QtWidgets.QFrame):
             self.connect_button.setEnabled(False)
             self.acquisition_tab.GUI_main.app.processEvents()
             self.board = Acquisition_board(serial_port, device_config, setup.link_mode)
-            self.select_mode(self.acquisition_tab.mode_select.currentText())
+            self.select_acquisition_mode(self.acquisition_tab.mode_select.currentText())
             self.board.set_sampling_rate(self.acquisition_tab.rate_spinbox.value())
             self.port_select.setEnabled(False)
             self.subject_text.setEnabled(True)
@@ -638,7 +641,7 @@ class Setupbox(QtWidgets.QFrame):
 
     def start(self):
         """Start data acqusition"""
-        # self.select_mode(self.acquisition_tab.mode_select.currentText())
+        # self.select_acquisition_mode(self.acquisition_tab.mode_select.currentText())
         self.board.set_sampling_rate(self.acquisition_tab.rate_spinbox.value())
         self.signals_plot.reset(self.board.sampling_rate)
         self.board.start(self.acquisition_tab.sync_out_config)
@@ -702,9 +705,9 @@ class Setupbox(QtWidgets.QFrame):
             self.record_button.setEnabled(False)
             return False
 
-    def select_mode(self, mode):
+    def select_acquisition_mode(self, mode):
         """Set the acqusition mode."""
-        if self.board and not (self.board.mode == mode):
+        if self.board and not (self.board.acquisition_mode == mode):
             self.board.set_mode(mode)
             self.current_spinbox_1.setRange(0, self.board.max_LED_current)
             self.current_spinbox_2.setRange(0, self.board.max_LED_current)
