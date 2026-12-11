@@ -310,7 +310,7 @@ class Acquisition_tab(QtWidgets.QWidget):
                 QMessageBox.warning(
                     self,
                     "Unsupported acquisition mode",
-                    "Linked acquisition is only supported for 2EX_1EM_pulsed and 2EX_2EM_pulsed modes.\n"
+                    "Linked acquisition is only supported for 2EX_1EM_pulsed and 2EX_2EM_pulsed modes.  "
                     "Set link mode to 'single' for all setups before selecting this acquisition mode.",
                 )
                 self.mode_select.blockSignals(True)
@@ -320,6 +320,7 @@ class Acquisition_tab(QtWidgets.QWidget):
         max_sampling_rate = self.setups_tab.get_max_sampling_rate(mode)
         self.rate_spinbox.setRange(0, max_sampling_rate)
         self.rate_spinbox.setValue(max_sampling_rate)
+        self.mode = mode
         for box in self.setupboxes:
             box.select_mode(mode)
 
@@ -563,6 +564,17 @@ class Setupbox(QtWidgets.QFrame):
             if not setup:
                 self.status_text.setText("Connection failed")
                 return
+
+            # Check acqusition mode is compatible with board link mode.
+            if setup.link_mode != "single" and self.acquisition_tab.mode not in ["2EX_1EM_pulsed", "2EX_2EM_pulsed"]:
+                QMessageBox.warning(
+                    self,
+                    "Unsupported acquisition mode",
+                    "Linked acquisition is only supported for 2EX_1EM_pulsed and 2EX_2EM_pulsed modes.  "
+                    "Set board's link mode to 'single' for use with other acquisition modes.",
+                )
+                return
+
             serial_port = setup.port
             if not setup.device_type:
                 setup.open_device_select_dialog()
@@ -578,7 +590,8 @@ class Setupbox(QtWidgets.QFrame):
             self.subject_text.setEnabled(True)
             self.current_spinbox_1.setEnabled(True)
             self.current_spinbox_2.setEnabled(True)
-            self.start_button.setEnabled(True)
+            if self.board.link_mode == "single":
+                self.start_button.setEnabled(True)
             self.stop_button.setEnabled(False)
             self.record_button.setEnabled(False)
             self.connect_button.setText("Disconnect")
@@ -634,9 +647,10 @@ class Setupbox(QtWidgets.QFrame):
         # Update UI.
         self.connect_button.setEnabled(False)
         self.start_button.setEnabled(False)
-        if self.test_data_path():
-            self.record_button.setEnabled(True)
-        self.stop_button.setEnabled(True)
+        if self.board.link_mode == "single":
+            self.stop_button.setEnabled(True)
+            if self.test_data_path():
+                self.record_button.setEnabled(True)
         self.status_text.setText("Running")
         self.signals_plot.info_overlay.start_acquisition()
 
@@ -666,7 +680,8 @@ class Setupbox(QtWidgets.QFrame):
         self.acquisition_tab.update_status()
         self.stop_button.setEnabled(False)
         self.board.serial.reset_input_buffer()
-        self.start_button.setEnabled(True)
+        if self.board.link_mode == "single":
+            self.start_button.setEnabled(True)
         self.record_button.setEnabled(False)
         self.current_spinbox_1.setEnabled(True)
         self.current_spinbox_2.setEnabled(True)
