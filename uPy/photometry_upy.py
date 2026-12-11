@@ -30,7 +30,9 @@ acquisition_mode_channel_maps = {
 
 
 class Photometry:
-    def __init__(self, device_config):
+    def __init__(self, device_config, link_mode="single"):
+        if link_mode not in ("single", "leader", "follower"):
+            raise ValueError("Invalid link mode.")
         self.config = device_config
         self.ADC1 = pyb.ADC(self.config["pins"]["analog_1"])
         self.ADC2 = pyb.ADC(self.config["pins"]["analog_2"])
@@ -43,26 +45,55 @@ class Photometry:
         self.usb_serial = pyb.USB_VCP()
         self.running = False
         self.unique_id = int.from_bytes(pyb.unique_id(), "little")
+        self.set_link_mode(link_mode)
 
     def set_mode(self, mode):
         # Set the acquisition mode.
         assert mode in ["2EX_2EM_continuous", "2EX_1EM_pulsed", "2EX_2EM_pulsed", "3EX_2EM_pulsed"], "Invalid mode."
+        if self.link_mode != "single" and mode not in ["2EX_1EM_pulsed", "2EX_2EM_pulsed"]:
+            raise ValueError("Linked acquisition is only supported for 2EX_1EM_pulsed and 2EX_2EM_pulsed modes.")
         self.mode = mode
         if mode == "2EX_2EM_continuous":
             self.oversampling_rate = self.config["oversampling_rate"]["continuous"]
+            self.DI2 = pyb.Pin(self.config["pins"]["digital_2"], pyb.Pin.IN, pyb.Pin.PULL_DOWN)
+            self.n_analog_signals = 2
+            self.n_digital_signals = 2
         else:  # Pulsed acquisition mode.
             self.channel_map = acquisition_mode_channel_maps[mode]
             self.oversampling_rate = self.config["oversampling_rate"]["pulsed"]
-        if self.mode == "3EX_2EM_pulsed":  # Use Digital_2 as LED output.
-            self.LED3 = pyb.Pin(self.config["pins"]["digital_2"], pyb.Pin.OUT, pyb.Pin.PULL_DOWN)
-            self.DI2 = None
-            self.n_analog_signals = 3
-            self.n_digital_signals = 1
-        else:  # Use Digital_2 as digital input.
-            self.DI2 = pyb.Pin(self.config["pins"]["digital_2"], pyb.Pin.IN, pyb.Pin.PULL_DOWN)
-            self.LED3 = None
-            self.n_digital_signals = 2
-            self.n_analog_signals = 2
+            if self.mode == "3EX_2EM_pulsed":  # Use Digital_2 as LED output.
+                self.LED3 = pyb.Pin(self.config["pins"]["digital_2"], pyb.Pin.OUT, pyb.Pin.PULL_DOWN)
+                self.DI2 = None
+                self.link_out = None
+                self.link_interrupt = None
+                self.n_analog_signals = 3
+                self.n_digital_signals = 1
+            else:
+                self.LED3 = None
+                self.n_analog_signals = 2
+                if self.link_mode == "single":  # Use Digital_2 as an input.
+                    self.DI2 = pyb.Pin(self.config["pins"]["digital_2"], pyb.Pin.IN, pyb.Pin.PULL_DOWN)
+                    self.n_digital_signals = 2
+                else:  # Linked acquisition, use Digital_2 for link signals.
+                    self.DI2 = None
+                    self.n_digital_signals = 1
+
+    def set_link_mode(self, link_mode):
+        # Set the link mode for multi-board acquisition.
+        self.link_mode = link_mode
+        if self.link_mode == "single":  # Standard single board mode, use Digital_2 as an input.
+            self.link_out = None
+            self.link_interrupt = None
+        elif self.link_mode == "leader":  # Use Digital_2 as an output to trigger follower board.
+            self.link_out = pyb.Pin(self.config["pins"]["digital_2"], pyb.Pin.OUT, pyb.Pin.PULL_DOWN)
+            self.link_out.value(0)
+            self.link_interrupt = None
+        elif self.link_mode == "follower":  # Use Digital_2 as an interrupt to receive trigger from leader board.
+            self.link_interrupt = pyb.ExtInt(
+                self.config["pins"]["digital_2"], pyb.ExtInt.IRQ_RISING, pyb.Pin.PULL_DOWN, self.pulsed_ISR
+            )
+            self.link_interrupt.disable()
+            self.link_out = None
 
     def set_LED_current(self, LED_1_current=None, LED_2_current=None):
         # Set the LED current.
@@ -118,8 +149,8 @@ class Photometry:
         # Read specified digital signal.
         if channel_n == 0:  # If sync-out is enabled, digital 1 is used for sync pulses.
             return self.sync_pulse_state if self.sync_out else self.DI1.value()
-        elif channel_n == 1:  # In 3EX_2EM_pulsed mode digital 2 is used as output.
-            return False if self.mode == "3EX_2EM_pulsed" else self.DI2.value()
+        elif channel_n == 1:  # Digital 2 is reserved in 3EX and linked modes.
+            return False if self.mode == "3EX_2EM_pulsed" or self.link_mode != "single" else self.DI2.value()
         else:  # Channels >= 2 don't have digital signals.
             return False
 
@@ -156,14 +187,18 @@ class Photometry:
         self.usb_serial.setinterrupt(-1)  # Disable serial interrupt.
         gc.collect()
         gc.disable()
+        # Configure sampling timers and callbacks.
         if self.mode == "2EX_2EM_continuous":
             self.sampling_timer.init(freq=sampling_rate)
             self.sampling_timer.callback(self.continuous_ISR)
             self.LED1.write(self.LED_1_value)
             self.LED2.write(self.LED_2_value)
-        else:
+        elif self.link_mode == "follower":  # Use rising edge interrupt on link_in pin to trigger pulsed_ISR.
+            self.link_interrupt.enable()
+        else:  # Use sampling timer to trigger pulsed_ISR.
             self.sampling_timer.init(freq=sampling_rate * self.n_analog_signals)
             self.sampling_timer.callback(self.pulsed_ISR)
+        # Main loop, wait for stop signal from computer, send data when buffer is full.
         while True:
             if self.buffer_ready:
                 self._send_buffer()
@@ -179,12 +214,17 @@ class Photometry:
 
     def stop(self):
         # Stop aquisition
-        self.sampling_timer.deinit()
+        if self.link_interrupt is not None:
+            self.link_interrupt.disable()
+        else:
+            self.sampling_timer.deinit()
         self.ovs_timer.deinit()
         self.LED1.write(0)
         self.LED2.write(0)
         if self.LED3 is not None:
             self.LED3.value(0)
+        if self.link_out is not None:
+            self.link_out.value(0)
         self.running = False
         self.usb_serial.setinterrupt(3)  # Enable serial interrupt.
         gc.enable()
@@ -225,6 +265,8 @@ class Photometry:
     @micropython.native
     def pulsed_ISR(self, t):
         # Interrupt service routine for pulsed acquisition modes, acquires signal for single channel per call.
+        if self.link_mode == "leader":
+            self.link_out.value(1)
         # Read baseline sample.
         self.read_ADC_to_buffer(self.channel_map["ADC"][self.channel])
         self.baseline = sum(self.ovs_buffer) >> 3
@@ -242,6 +284,8 @@ class Photometry:
         self.dig_sample = self.get_digital_sig(self.channel)
         # Turn off LED.
         self.LED_off(self.channel_map["LED"][self.channel])
+        if self.link_mode == "leader":
+            self.link_out.value(0)
         # Store LED-on signal in buffer.
         self.sample_buffers[self.write_buf][self.write_ind] = (self.sample << 1) | self.dig_sample
         # Store baseline in buffer.

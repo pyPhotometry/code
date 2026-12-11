@@ -23,13 +23,16 @@ class Setups_tab(QtWidgets.QWidget):
 
         self.device_configs = self.get_device_configs()
 
-        self.setups_table = QtWidgets.QTableWidget(0, 5, parent=self)
-        self.setups_table.setHorizontalHeaderLabels(["Serial port", "Unique ID", "Name", "Device type", "Flashdrive"])
+        self.setups_table = QtWidgets.QTableWidget(0, 6, parent=self)
+        self.setups_table.setHorizontalHeaderLabels(
+            ["Serial port", "Unique ID", "Name", "Device type", "Link mode", "Flashdrive"]
+        )
         self.setups_table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         self.setups_table.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         self.setups_table.horizontalHeader().setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeMode.Stretch)
         self.setups_table.horizontalHeader().setSectionResizeMode(3, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         self.setups_table.horizontalHeader().setSectionResizeMode(4, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        self.setups_table.horizontalHeader().setSectionResizeMode(5, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         self.setups_table.verticalHeader().setVisible(False)
         self.vertical_layout = QtWidgets.QVBoxLayout(self)
         self.vertical_layout.addWidget(self.setups_table)
@@ -76,7 +79,7 @@ class Setups_tab(QtWidgets.QWidget):
             return
         if saved_setup:
             self.saved_setups.remove(saved_setup)
-        if setup.name or setup.device_type:
+        if setup.name or setup.device_type or setup.link_mode != "single":
             self.saved_setups.append(setup.get_info())
         if self.saved_setups:
             with open(self.save_path, "w", encoding="utf-8") as f:
@@ -141,6 +144,7 @@ class Setup_info:
     name: str = None
     unique_id: str = None
     device_type: str = None
+    link_mode: str = "single"
 
 
 class Device_select(QtWidgets.QComboBox):
@@ -156,15 +160,36 @@ class Device_select(QtWidgets.QComboBox):
         self.currentIndexChanged.connect(self.setup.device_changed)
 
 
+class Link_mode_select(QtWidgets.QComboBox):
+    """QComboBox for selecting the acquisition link mode."""
+
+    def __init__(self, setup, link_mode):
+        super().__init__()
+        self.setup = setup
+        self.addItems(["single", "leader", "follower"])
+        set_cbox_item(self, link_mode)
+        self.currentIndexChanged.connect(self.setup.link_mode_changed)
+
+
 class Setup:
     """Class for representing one hardware setup in the setups table."""
 
-    def __init__(self, setups_tab, port=None, name=None, unique_id=None, device_type=None, flashdrive_enabled=None):
+    def __init__(
+        self,
+        setups_tab,
+        port=None,
+        name=None,
+        unique_id=None,
+        device_type=None,
+        link_mode="single",
+        flashdrive_enabled=None,
+    ):
         self.setups_tab = setups_tab
         self.port = port
         self.name = name
         self.unique_id = unique_id
         self.device_type = device_type
+        self.link_mode = link_mode
         self.flashdrive_enabled = flashdrive_enabled
         self.label = self.name if self.name else self.port
 
@@ -185,6 +210,8 @@ class Setup:
 
         self.device_select = Device_select(self, device_type)
 
+        self.link_mode_select = Link_mode_select(self, link_mode)
+
         self.flashdrive_button = QtWidgets.QPushButton("Disable" if self.flashdrive_enabled else "Enable")
         self.flashdrive_button.clicked.connect(self.enable_disable_flashdrive)
 
@@ -193,7 +220,8 @@ class Setup:
         self.setups_tab.setups_table.setCellWidget(0, 1, self.id_edit)
         self.setups_tab.setups_table.setCellWidget(0, 2, self.name_edit)
         self.setups_tab.setups_table.setCellWidget(0, 3, self.device_select)
-        self.setups_tab.setups_table.setCellWidget(0, 4, self.flashdrive_button)
+        self.setups_tab.setups_table.setCellWidget(0, 4, self.link_mode_select)
+        self.setups_tab.setups_table.setCellWidget(0, 5, self.flashdrive_button)
 
     def name_changed(self):
         """Called when name text of setup is edited."""
@@ -209,6 +237,10 @@ class Setup:
         self.device_type = self.device_select.currentText()
         self.setups_tab.update_setups(self)
 
+    def link_mode_changed(self):
+        self.link_mode = self.link_mode_select.currentText()
+        self.setups_tab.update_setups(self)
+
     def open_device_select_dialog(self):
         Device_select_dialog(self).exec()
 
@@ -222,6 +254,7 @@ class Setup:
             unique_id=self.unique_id,
             device_type=self.device_type,
             port=self.port,
+            link_mode=self.link_mode,
         )
 
     def enable_disable_flashdrive(self):

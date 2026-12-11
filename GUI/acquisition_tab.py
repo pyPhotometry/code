@@ -304,6 +304,19 @@ class Acquisition_tab(QtWidgets.QWidget):
             box.disconnect()
 
     def select_mode(self, mode):
+        if mode not in ["2EX_1EM_pulsed", "2EX_2EM_pulsed"]:
+            linked_boxes = [box for box in self.setupboxes if box.board and box.board.link_mode != "single"]
+            if linked_boxes:
+                QMessageBox.warning(
+                    self,
+                    "Unsupported acquisition mode",
+                    "Linked acquisition is only supported for 2EX_1EM_pulsed and 2EX_2EM_pulsed modes.\n"
+                    "Set link mode to 'single' for all setups before selecting this acquisition mode.",
+                )
+                self.mode_select.blockSignals(True)
+                self.mode_select.setCurrentText(linked_boxes[0].board.mode)
+                self.mode_select.blockSignals(False)
+                return
         max_sampling_rate = self.setups_tab.get_max_sampling_rate(mode)
         self.rate_spinbox.setRange(0, max_sampling_rate)
         self.rate_spinbox.setValue(max_sampling_rate)
@@ -558,7 +571,7 @@ class Setupbox(QtWidgets.QFrame):
             self.status_text.setText("Connecting")
             self.connect_button.setEnabled(False)
             self.acquisition_tab.GUI_main.app.processEvents()
-            self.board = Acquisition_board(serial_port, device_config)
+            self.board = Acquisition_board(serial_port, device_config, setup.link_mode)
             self.select_mode(self.acquisition_tab.mode_select.currentText())
             self.board.set_sampling_rate(self.acquisition_tab.rate_spinbox.value())
             self.port_select.setEnabled(False)

@@ -19,10 +19,13 @@ from config.GUI_config import VERSION, update_interval
 class Acquisition_board(Pyboard):
     """Class for aquiring data from a micropython photometry system on a host computer."""
 
-    def __init__(self, port, device_config):
+    def __init__(self, port, device_config, link_mode="single"):
         """Open connection to pyboard and instantiate Photometry class on pyboard with
         provided parameters."""
+        if link_mode not in ("single", "leader", "follower"):
+            raise ValueError("Invalid link mode. Expected 'single', 'leader', or 'follower'.")
         self.config = device_config
+        self.link_mode = link_mode
         self.mode = None
         self.data_file = None
         self.running = False
@@ -38,7 +41,7 @@ class Acquisition_board(Pyboard):
         self.transfer_file(Path(upy_dir, "photometry_upy.py"))
         # Import firmware and instantiate photometry class.
         self.exec("import photometry_upy")
-        self.exec(f"p = photometry_upy.Photometry({repr(device_config)})")
+        self.exec(f"p = photometry_upy.Photometry({repr(device_config)}, {repr(link_mode)})")
 
     # -----------------------------------------------------------------------
     # Data acquisition.
@@ -52,6 +55,8 @@ class Acquisition_board(Pyboard):
             "2EX_2EM_pulsed",
             "3EX_2EM_pulsed",
         ], "Invalid mode, value values: '2EX_2EM_continuous', '2EX_1EM_pulsed', '2EX_2EM_pulsed', or '3EX_2EM_pulsed'."
+        if self.link_mode != "single" and mode not in ["2EX_1EM_pulsed", "2EX_2EM_pulsed"]:
+            raise ValueError("Linked acquisition is only supported for 2EX_1EM_pulsed and 2EX_2EM_pulsed modes.")
         self.mode = mode
         self.n_analog_signals = 3 if mode == "3EX_2EM_pulsed" else 2
         self.n_digital_signals = 1 if mode == "3EX_2EM_pulsed" else 2
