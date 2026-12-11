@@ -286,7 +286,9 @@ class Acquisition_tab(QtWidgets.QWidget):
             box.connect()
 
     def start(self):
-        for box in self.setupboxes:
+        # Order boxes by link mode, so that followers are ready before leaders start.
+        start_order = sorted(self.setupboxes, key=lambda box: box.board.link_mode)
+        for box in start_order:
             box.start()
 
     def record(self):
@@ -641,7 +643,6 @@ class Setupbox(QtWidgets.QFrame):
 
     def start(self):
         """Start data acqusition"""
-        # self.select_acquisition_mode(self.acquisition_tab.mode_select.currentText())
         self.board.set_sampling_rate(self.acquisition_tab.rate_spinbox.value())
         self.signals_plot.reset(self.board.sampling_rate)
         self.board.start(self.acquisition_tab.sync_out_config)
