@@ -20,7 +20,7 @@ acquisition_mode_channel_maps = {
         "LED": [1, 2],
         "ADC": [1, 2],
     },
-    "2EX_3EM_pulsed": {
+    "3EX_2EM_pulsed": {
         "LED": [1, 2, 3],
         "ADC": [1, 2, 1],
     },
